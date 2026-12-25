@@ -1,0 +1,146 @@
+---
+title: "03_PCR detection"
+format: html
+---
+
+```{r}
+library(tidyverse)
+library(readxl)
+```
+
+```{r}
+df <- read_excel("../Data/Database_of_bat_Leptospira.xlsx")
+head(df)
+```
+
+
+```{r}
+df1 <- df |>
+  select(
+    `№ index`,
+    `№ field`,
+    `Bat genus`,
+    `Host species`,
+    `Host sex`,
+    `Leptospira PCR (organ)`,
+    `Leptospira PCR (urine)`
+  ) |>
+  mutate(
+    `Leptospira PCR (urine)` = case_when(
+      `Leptospira PCR (urine)` == "+" ~ 1,
+      `Leptospira PCR (urine)` == "0" ~ 0,
+      TRUE ~ NA
+    )
+  )
+
+summary(df1)
+```
+
+```{r}
+n_bats <- nrow(df1)
+n_bats_NA_pcr <- sum(is.na(df1$`Leptospira PCR (urine)`))
+message("Общее число ЛМ - ", n_bats, "; NA по моче - ", n_bats_NA_pcr)
+df1 <- df1 |>
+  filter(!is.na(`Leptospira PCR (urine)`))
+```
+
+
+**Задача 3. Оценка распространенности PCR+**
+
+*Вопрос: какова доля PCR-положительных среди обследованных мышей в целом и в основных подгруппах?*
+
+Эстиманд: доля PCR+ с 95% ДИ
+Методы: наблюдаемая доля с 95% Уилсона
+ДИ Уилсона основан на предположении о независимости наблюдений. Это следует учитывать при интерпретации интервалов. В рамках данной задачи основной целью является описание результатов обследования, а не оценка распространенности с коррекцией на зависимость наблюдений.
+Сравнения между подгруппами и проверка гипотез на этом этапе не проводятся. Для них используются регрессионные модели в последующих задачах.
+
+```{r}
+wilson_summary <- function(x) {
+  n_pos <- sum(x == 1)
+  n_tot <- length(x)
+
+  ci <- prop.test(n_pos, n_tot, correct = FALSE, conf.level = 0.95)$conf.int
+  tibble(
+    n_pos = n_pos,
+    n_tot = n_tot,
+    prop = n_pos / n_tot,
+    lower = ci[1],
+    upper = ci[2]
+  )
+}
+```
+
+
+```{r}
+# Доля PCR-положительных среди всех обследованных ЛМ
+total <- df1 |>
+  summarise(wilson_summary(`Leptospira PCR (urine)`)) |>
+  mutate(subgroup = "Total", level = "", .before = 1)
+
+# Доля по роду ЛМ
+genus <- df1 |>
+  group_by(level = `Bat genus`) |>
+  summarise(wilson_summary(`Leptospira PCR (urine)`), .groups = "drop") |>
+  mutate(subgroup = "Bat genus", .before = 1)
+
+# По полу
+sex <- df1 |>
+  group_by(level = `Host sex`) |>
+  summarise(wilson_summary(`Leptospira PCR (urine)`), .groups = "drop") |>
+  mutate(subgroup = "Host sex", .before = 1)
+
+pcr_table <- bind_rows(total, genus, sex)
+
+pcr_table
+```
+
+Вывод:
+1. Среди всех ЛМ положительными по ПЦР были около 0.25 (95% ДИ 0.24 - 0.27);
+2. По родам этот показатель крайне сильно варьировался, от 0 до 0.72; 
+3. Среди 672 ПЦР-позитивных ЛМ, 427 было из рода Myotis, их доля составила 0.32 (95% ДИ 0.30 - 0.35) от общего числа ЛМ этого рода;
+4. Для ЛМ родов Pipistrellus и Nyctalus имеется также рабочий объем ПЦР+ выборки, доля положительных результатов для обоих родов около 0.2. Остальные случаи обнаружения патогена размазаны по всем остальным видам (их в сумме не более 100). 
+5. Доля ПЦР-положительных ЛМ среди самок составила 0.28 (95% ДИ 0.26 - 0.31); среди самцов - 0.21 (95% ДИ 0.18 - 0.21). Следовательно, выглядит так, что у самок чаще детектировали патоген в моче. 
+
+```{r}
+library(ggplot2)
+library(dplyr)
+
+df_plot <- pcr_table |>
+  mutate(
+    #level = na_if(level, "NA"),
+    subgroup = factor(subgroup, levels = c("Total", "Bat genus", "Host sex"))
+  ) |>
+  filter(!is.na(level)) |>
+  mutate(label = paste0(n_pos, "/", n_tot)) |>
+  filter(n_tot > 50)
+
+total_prop <- pcr_table |>
+  filter(subgroup == "Total") |>
+  pull(prop)
+
+ggplot(df_plot, aes(x = prop, y = reorder(level, prop))) +
+  geom_vline(
+    xintercept = total_prop,
+    linetype = "dashed",
+    color = "grey50",
+    size = 1
+  ) +
+  geom_errorbar(
+    aes(xmin = lower, xmax = upper),
+    linetype = "dashed",
+    width = 0.1,
+    color = "steelblue"
+  ) +
+  geom_point(size = 2.5, color = "steelblue") +
+  geom_text(
+    aes(label = label),
+    hjust = 2,
+    size = 3.5,
+    fontface = "bold",
+    color = "grey30"
+  ) +
+  facet_wrap(~subgroup, scales = "free_y", ncol = 1) +
+  labs(x = "Доля PCR+ (95% ДИ Уилсона)", y = NULL) +
+  theme_minimal(base_size = 14) +
+  theme(strip.text = element_text(size = 16))
+```
