@@ -1,0 +1,375 @@
+---
+title: "Задача 1. Подготовка и проверка данных"
+subtitle: "Проект: Лептоспироз у рукокрылых"
+author: "Кичигина Наталья"
+format: html
+---
+
+
+```{r}
+#| message: false
+#| warning: false
+library(tidyverse)
+library(readxl)
+library(writexl)
+library(flextable)
+library(dplyr)
+library(tidyr)
+```
+
+# Загрузка исходных данных.
+Загружены исходные данные: 2550 строк, 51 колонка.
+```{r}
+#| include: false
+# Загрузка файла.
+if (file.exists("data/raw/Database_of_bat_Leptospira_11.12.2026.xlsx")) {
+  df_raw <- readxl::read_excel("data/raw/Database_of_bat_Leptospira_11.12.2026.xlsx")
+} else {
+  df_raw <- readxl::read_excel("../data/raw/Database_of_bat_Leptospira_11.12.2026.xlsx")
+}
+
+# Проверка первых строк и структуры.
+str(head(df_raw))
+
+# фиксируем количество строк и колонок до предобработки данных.
+cat("Строк:", nrow(df_raw), "| Колонок:", ncol(df_raw), "\n")
+```
+
+# Подготовка датасета.
+## 1. Замена текстовых пропусков.
+```{r}
+#| include: false
+# Присваиваем новую переменную, чтобы не перезаписывать переменную с "сырыми данными".
+df_clean <- df_raw
+
+# Делаем уникальный ключ (record_id), так как № index и № field не уникальны.
+df_clean$record_id <- seq_len(nrow(df_clean))
+
+# Заменяем текстовые "NA" на настоящие пропуски (NA).
+# UPD: слово "Unknown" НЕ трогаем! "Unknown" останется как категория.
+df_clean[] <- lapply(df_clean, function(x) if (is.character(x)) na_if(x, "NA") else x)
+
+
+# 4. Проверка: сколько пропусков стало в ключевых колонках.
+cat("Пропусков после замены:\n")
+cat("  Host sex:", sum(is.na(df_clean$`Host sex`)), "\n")
+cat("  Host age:", sum(is.na(df_clean$`Host age`)), "\n")
+cat("  Vicarius species:", sum(is.na(df_clean$`Vicarius species`)), "\n")
+cat("  Migration subtypes:", sum(is.na(df_clean$`Migration subtypes`)), "\n")
+cat("  Roost type:", sum(is.na(df_clean$`Roost type`)), "\n")
+
+# Проверка: "Unknown" остался на месте? (не заменён на NA).
+cat("\nUnknown в Male colonies:", sum(df_clean$`Male colonies` == "Unknown", na.rm = TRUE), "\n")
+cat("Unknown в Interspecies colonies:", sum(df_clean$`Interspecies colonies` == "Unknown", na.rm = TRUE), "\n")
+```
+
+
+## 2. Исправления неточностей. 
+- Убираем опечатки "Лимфоиты" на "Лимфоциты";
+- во всех колонках и корректируем формат даты (сейчас как время);
+- округляем `Weight`, `FA`.
+
+```{r}
+#| include: false
+num_vars <- c(
+  "Weight, g", "FA, mm", "BCI", "pH", "WBC",
+  "Моноциты,%", "Лимфоциты, %", "Палочкоядерные нейтрофилы, %",
+  "Сегментоядерные нейтрофилы, %", "Эозинофилы,%", "Базофилы, %",
+  "Нейтрофилы/Лимфоциты", "БГЛ, %",
+  "Моноциты_рч", "Лимфоциты_рч", "Палочкоядерные нейтрофилы_рч",
+  "Сегментоядерные нейтрофилы_рч", "Эозинофилы_рч", "Базофилы_рч"
+)
+
+df_clean <- df_clean |>
+  # Исправляем опечатку сразу в именах колонок.
+  rename_with(\(x) gsub("Лимфоиты", "Лимфоциты", x, fixed = TRUE)) |>
+  mutate(
+    # Дата
+    Date = as.Date(Date),
+    across(all_of(num_vars), as.numeric),
+    # 3. Округление Weight и FA.
+    across(c(`Weight, g`, `FA, mm`), \(x) round(x, 2))
+  )
+
+# Проверка названий, классов, пропусков и диапазонов.
+grep("Лимфо", names(df_clean), value = TRUE)
+summary(df_clean[c("Date", "Weight, g", "FA, mm")])
+```
+
+
+```{r}
+#| include: false
+# Пересчитываем BCI из уже округлённых W и FA.
+df_clean$BCI <- round(df_clean$`Weight, g` / df_clean$`FA, mm`, 3)
+
+# Проверка, точно ли все корректно округлили.
+check_bci <- df_clean |>
+  dplyr::filter(!is.na(`Weight, g`), !is.na(`FA, mm`)) |>
+  dplyr::mutate(diff = abs(BCI - `Weight, g` / `FA, mm`)) |>
+  dplyr::summarise(
+    n             = dplyr::n(),
+    max_diff      = max(diff, na.rm = TRUE),
+    n_diff_gt_001 = sum(diff > 0.001, na.rm = TRUE)
+  )
+print(check_bci)
+```
+
+
+## 3. Редактируем колонку "Latitude & Longitude".
+- Разделяем долготу и широту на отдельные колонки;
+- переводим строковые значения в числовые;
+- Для трех строк с битым разделителем/пропавшей долготой значения данные восстановлены вручную из исходной строки.
+```{r}
+#| include: false
+df_clean <- tidyr::separate(
+  df_clean,
+  `Latitude & Longitude`,
+  into = c("lat", "lon"),
+  sep = ",",
+  remove = FALSE,
+  fill = "right"
+)
+
+# Превращаем lat и lon в числа. Используем trimws() и убираем пробелы.
+df_clean$lat <- suppressWarnings(as.numeric(trimws(df_clean$lat)))
+df_clean$lon <- suppressWarnings(as.numeric(trimws(df_clean$lon)))
+
+# Проверка.
+cat("Пропуски в lat:", sum(is.na(df_clean$lat)), "\n")
+cat("Пропуски в lon:", sum(is.na(df_clean$lon)), "\n")
+cat("Диапазон lat:", range(df_clean$lat, na.rm = TRUE), "\n")
+cat("Диапазон lon:", range(df_clean$lon, na.rm = TRUE), "\n")
+
+# Смотрим первые 5 координат.
+cat("\nПервые 5 координат:\n")
+print(head(df_clean[, c("lat", "lon")], 5))
+```
+
+```{r}
+df_clean$lat[df_clean$`№ index` == "25-32-01-" & df_clean$`№ field` == "1"] <- 53.359987
+df_clean$lon[df_clean$`№ index` == "25-32-01-" & df_clean$`№ field` == "1"] <- 34.48459
+
+df_clean$lat[df_clean$`№ index` == "25-25-01-" & df_clean$`№ field` %in% c("68", "54")] <- 42.4478
+df_clean$lon[df_clean$`№ index` == "25-25-01-" & df_clean$`№ field` %in% c("68", "54")] <- 130.5997
+```
+
+
+```{r}
+#| include: false
+cat("Пропуски в lat:", sum(is.na(df_clean$lat)), "\n")
+cat("Пропуски в lon:", sum(is.na(df_clean$lon)), "\n")
+```
+
+
+## 4. Обработка ПЦР органов (`Leptospira PCR (organ)`): бинарный исход и `Ct_organ`
+
+- В исходной колонке — числа Ct (формат с запятой), `0` и `NA`;
+- `Ct` вынесен в отдельную колонку `Ct_organ` (только для положительных);
+- `Leptospira PCR (organ)` бинарный: `+` / `0` / `NA`;
+- создан флаг `pcr_organ_pos` (1 / 0 / NA).
+
+```{r}
+#| include: false
+# Берём organ из исходных данных.
+organ <- df_raw$`Leptospira PCR (organ)`
+
+# Меняем запятую на точку и превращаем в число.
+organ <- as.numeric(gsub(",", ".", organ))
+
+# Ct_organ — только там, где число больше 0.
+df_clean$Ct_organ <- ifelse(organ > 0, organ, NA)
+
+# Organ бинарный: "+" если > 0, "0" если 0, NA если пропуск.
+df_clean$`Leptospira PCR (organ)` <- ifelse(is.na(organ), NA,
+                                     ifelse(organ > 0, "+", "0"))
+
+# Флаг 0/1: 1 = "+", 0 = "0", NA = пропуск
+df_clean$pcr_organ_pos <- ifelse(is.na(organ), NA,
+                          ifelse(organ > 0, 1, 0))
+```
+
+
+## 5. Перекодировки.
+
+- Флаг для мочи (`pcr_urine_pos`);
+- репродуктивный статус самок (`Reproductive_status`);
+- перекодировка миграции (`Migration_whole_pop`).
+
+```{r}
+# Флаг для мочи: 1 = "+", 0 = "0", NA = пропуск
+df_clean$pcr_urine_pos <- ifelse(df_clean$`Leptospira PCR (urine)` == "+", 1,
+                          ifelse(df_clean$`Leptospira PCR (urine)` == "0", 0, NA))
+
+# Reproductive_status — только 4 категории самок
+df_clean$Reproductive_status <- ifelse(
+  df_clean$`Physiological condition` %in% c("Gest.", "Lact.", "Postlact.", "Nullp."),
+  df_clean$`Physiological condition`,
+  NA
+)
+
+# Migration_whole_pop — вся / не вся популяция
+ms <- df_clean$`Migration subtypes`
+df_clean$Migration_whole_pop <- ifelse(
+  grepl("Short-range|Long-range", ms), "Вся популяция",
+  ifelse(ms %in% c("Differential", "Partial"), "Не вся популяция", NA)
+)
+```
+
+
+```{r}
+#| include: false
+table(df_clean$pcr_urine_pos, useNA = "always")
+table(df_clean$Reproductive_status, useNA = "always")
+table(df_clean$Migration_whole_pop, useNA = "always")
+```
+
+## 6. Флаги для отбора подвыборок.
+
+- Флаги `has_*` — есть ли измерение;
+- флаги `flag_*` — кто это / стадия цикла.
+
+```{r}
+#| include: false
+#  Флаги "есть измерение".
+df_clean$has_pcr_urine <- !is.na(df_clean$`Leptospira PCR (urine)`)
+df_clean$has_pcr_organ <- !is.na(df_clean$`Leptospira PCR (organ)`)
+df_clean$has_ct_organ  <- !is.na(df_clean$Ct_organ)
+df_clean$has_ph        <- !is.na(df_clean$pH)
+df_clean$has_wbc       <- !is.na(df_clean$WBC)
+df_clean$has_bci       <- !is.na(df_clean$BCI)
+df_clean$has_weight    <- !is.na(df_clean$`Weight, g`)
+df_clean$has_fa        <- !is.na(df_clean$`FA, mm`)
+
+# Кровь / лейкограмма: TRUE (есть хотя бы один показатель крови).
+blood_cols <- c(
+  "WBC", "Моноциты,%", "Лимфоциты, %", "Палочкоядерные нейтрофилы, %",
+  "Сегментоядерные нейтрофилы, %", "Эозинофилы,%", "Базофилы, %",
+  "Моноциты_рч", "Лимфоциты_рч", "Палочкоядерные нейтрофилы_рч",
+  "Сегментоядерные нейтрофилы_рч", "Эозинофилы_рч", "Базофилы_рч"
+)
+df_clean$has_leukogram <- rowSums(!is.na(df_clean[, blood_cols])) > 0
+
+# Флаги "кто это".
+df_clean$flag_female <- df_clean$`Host sex` %in% "female"
+df_clean$flag_male   <- df_clean$`Host sex` %in% "male"
+df_clean$flag_adult  <- df_clean$`Host age` %in% "ad"
+df_clean$flag_sad    <- df_clean$`Host age` %in% "sad"
+df_clean$flag_defin  <- df_clean$`Physiological condition` %in% "Defin."
+df_clean$flag_repro  <- !is.na(df_clean$Reproductive_status)
+
+# Стадии годового цикла.
+df_clean$flag_active_foraging <- df_clean$`Annual cycle` %in% "active foraging"
+df_clean$flag_hibernation     <- df_clean$`Annual cycle` %in% "hibernation"
+df_clean$flag_flux            <- df_clean$`Annual cycle` %in% "flux"
+
+# Составные флаги (сочетания).
+df_clean$flag_female_active <- df_clean$flag_female &   df_clean$flag_active_foraging
+df_clean$flag_adult_bci     <- df_clean$flag_adult & df_clean$has_bci
+```
+
+
+## 7. `record_id` первым столбцом и перевод категорий в факторы.
+
+```{r}
+#| include: false
+df_clean <- df_clean[, c("record_id", names(df_clean)[names(df_clean) != "record_id"])]
+
+factor_cols <- c(
+  "Bat genus", "Vicarius species", "Host species",
+  "Host sex", "Host age", "Precise age", "Physiological condition",
+  "Annual cycle", "Country", "Physiographic region", "Region",
+  "Collector", "Captured with", "Climate", "Biome type", "Biome",
+  "Height above sea level",
+  "Leptospira PCR (urine)", "Leptospira PCR (organ)",
+  "Migration in general", "Migration subtypes",
+  "Synanthropy in the region", "Foraging strategy",
+  "Summer colony size", "Roost type",
+  "Interspecies colonies", "Male colonies",
+  "Reproductive_status", "Migration_whole_pop"
+)
+df_clean[factor_cols] <- lapply(df_clean[factor_cols], factor)
+
+df_clean$`Host sex` <- factor(df_clean$`Host sex`, levels = c("female", "male"))
+df_clean$`Annual cycle` <- factor(df_clean$`Annual cycle`,
+                                  levels = c("hibernation", "flux", "active foraging"))
+df_clean$Reproductive_status <- factor(df_clean$Reproductive_status,
+                                       levels = c("Nullp.", "Gest.", "Lact.", "Postlact."))
+df_clean$`Leptospira PCR (urine)` <- factor(df_clean$`Leptospira PCR (urine)`,
+                                            levels = c("0", "+"))
+df_clean$`Leptospira PCR (organ)` <- factor(df_clean$`Leptospira PCR (organ)`,
+                                            levels = c("0", "+"))
+```
+
+## 8. Финальные проверки.
+
+```{r}
+table(sapply(df_clean, class))
+table(df_clean$`Host sex`, useNA = "always")
+levels(df_clean$`Host sex`)
+levels(df_clean$`Annual cycle`)
+```
+
+```{r}
+#| include: false
+if ("has_ct" %in% names(df_clean)) df_clean$has_ct <- NULL
+cat("Колонок:", ncol(df_clean), "\n")
+cat("Текстовых:", sum(sapply(df_clean, is.character)), "\n")
+```
+
+## 9. Сохранение датасета.
+
+```{r}
+#| include: false
+dir.create("data/processed", recursive = TRUE, showWarnings = FALSE)
+dir.create("../data/processed", recursive = TRUE, showWarnings = FALSE)
+writexl::write_xlsx(df_clean, "data/processed/bat_et_leptospira_clean.xlsx")
+writexl::write_xlsx(df_clean, "../data/processed/bat_et_leptospira_clean.xlsx")
+saveRDS(df_clean, "data/processed/bat_et_leptospira_clean.rds")
+saveRDS(df_clean, "../data/processed/bat_et_leptospira_clean.rds")
+
+cat("Сохранено:", nrow(df_clean), "x", ncol(df_clean), "\n")
+```
+
+## 10. Словарь новых переменных (codebook)
+
+```{r}
+#| include: false
+codebook <- data.frame(
+  Колонка = c(
+    "record_id", "lat", "lon", "Ct_organ", "pcr_urine_pos", "pcr_organ_pos",
+    "Reproductive_status", "Migration_whole_pop",
+    "has_pcr_urine", "has_pcr_organ", "has_ct_organ", "has_ph", "has_wbc",
+    "has_leukogram", "has_bci", "has_weight", "has_fa",
+    "flag_female", "flag_male", "flag_adult", "flag_sad",
+    "flag_defin", "flag_repro",
+    "flag_active_foraging", "flag_hibernation", "flag_flux",
+    "flag_female_active", "flag_adult_bci"
+  ),
+  Описание = c(
+    "ID строки", "Широта", "Долгота", "Пороговый цикл ПЦР органов (Ct); только для organ '+', иначе NA",
+    "ПЦР мочи: 1=+, 0=-, NA", "ПЦР органов: 1=+, 0=-, NA",
+    "Репродуктивный статус самок (Gest/Lact/Postlact/Nullp)",
+    "Миграция: вся / не вся популяция",
+    "Есть ПЦР мочи", "Есть ПЦР органов", "Есть Ct по органам", "Есть pH",
+    "Есть WBC", "Есть лейкограмма (любой показатель)",
+    "Есть BCI", "Есть вес", "Есть FA",
+    "Самка", "Самец", "Взрослая (ad)", "Сеголеток (sad)",
+    "Defin. (молодые, возрастная)", "Есть Reproductive_status",
+    "Стадия active foraging", "Стадия hibernation", "Стадия flux",
+    "Самка + active foraging", "Взрослая + есть BCI"
+  )
+)
+
+
+flextable::flextable(codebook) |>
+  flextable::autofit() |>
+  flextable::theme_booktabs()
+
+writexl::write_xlsx(codebook, "data/processed/codebook_new_vars.xlsx")
+writexl::write_xlsx(codebook, "../data/processed/codebook_new_vars.xlsx")
+```
+
+
+
+
+

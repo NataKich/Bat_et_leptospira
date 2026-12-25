@@ -1,0 +1,591 @@
+---
+title: "Задача 2. Описание выборки"
+subtitle: "Проект: Лептоспироз у рукокрылых"
+author: "Кичигина Наталья"
+format: html
+---
+
+```{r}
+#| include: false
+library(tidyverse)
+library(flextable)
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+```
+```{r}
+#| include: false
+df_clean <- readRDS("data/processed/bat_et_leptospira_clean.rds")
+cat("Loaded:", nrow(df_clean), "x", ncol(df_clean), "\n")
+```
+
+
+
+## 2.1. Какие мыши обследованы: описание выборки.
+
+### 2.1.1. Общая сводка.
+
+```{r}
+#| echo: false
+summary_all <- tibble(
+  Metric = c(
+    "Total bats", "Species (Host species)", "Genera (Bat genus)",
+    "Countries (Country)", "Regions (Region)", "Unique places (Place)",
+    "Sampling period (Date)",
+    "Urine PCR: tested", "Urine PCR: positive", "Urine PCR: % positive",
+    "Organ PCR: tested", "Organ PCR: positive", "Organ PCR: % positive",
+    "Ct_organ: n (available)", "Ct_organ: range"
+  ),
+  Value = c(
+    as.character(nrow(df_clean)),
+    as.character(n_distinct(df_clean$`Host species`, na.rm = TRUE)),
+    as.character(n_distinct(df_clean$`Bat genus`, na.rm = TRUE)),
+    as.character(n_distinct(df_clean$Country, na.rm = TRUE)),
+    as.character(n_distinct(df_clean$Region, na.rm = TRUE)),
+    as.character(n_distinct(df_clean$Place, na.rm = TRUE)),
+    paste0(min(df_clean$Date, na.rm = TRUE), " – ", max(df_clean$Date, na.rm = TRUE)),
+    as.character(sum(df_clean$has_pcr_urine)),
+    as.character(sum(df_clean$pcr_urine_pos == 1, na.rm = TRUE)),
+    paste0(round(100 * mean(df_clean$pcr_urine_pos == 1, na.rm = TRUE), 1), "%"),
+    as.character(sum(df_clean$has_pcr_organ)),
+    as.character(sum(df_clean$pcr_organ_pos == 1, na.rm = TRUE)),
+    paste0(round(100 * mean(df_clean$pcr_organ_pos == 1, na.rm = TRUE), 1), "%"),
+    as.character(sum(!is.na(df_clean$Ct_organ))),
+    paste0(round(min(df_clean$Ct_organ, na.rm = TRUE), 2), " – ",
+           round(max(df_clean$Ct_organ, na.rm = TRUE), 2))
+  )
+)
+
+flextable(summary_all) |>
+  autofit() |>
+  theme_booktabs() |>
+  set_caption("Overall summary of the dataset")
+```
+
+### 2.1.2. Распределение по видам (топ-15 + остальные).
+
+```{r}
+#| echo: false
+by_species <- df_clean |>
+  group_by(`Host species`) |>
+  summarise(
+    n_bats    = n(),
+    n_places  = n_distinct(Place, na.rm = TRUE),
+    n_tested  = sum(has_pcr_urine),
+    n_pcr_pos = sum(pcr_urine_pos == 1, na.rm = TRUE),
+    pct_pos   = round(100 * n_pcr_pos / n_tested, 1),
+    .groups = "drop"
+  ) |>
+  arrange(desc(n_bats))
+
+top_n_species <- 15
+by_species_short <- bind_rows(
+  by_species |> slice_head(n = top_n_species) |> mutate(`Host species` = as.character(`Host species`)),
+  by_species |> slice(-seq_len(top_n_species)) |>
+    summarise(
+      `Host species` = paste0("Others (", n(), " species)"),
+      n_bats = sum(n_bats), n_places = NA_integer_,
+      n_tested = sum(n_tested), n_pcr_pos = sum(n_pcr_pos),
+      pct_pos = round(100 * n_pcr_pos / n_tested, 1)
+    )
+)
+
+flextable(by_species_short) |>
+  set_header_labels(
+    `Host species` = "Species",
+    n_bats = "Bats (n)", n_places = "Places (n)",
+    n_tested = "Tested (n)", n_pcr_pos = "PCR+ (n)", pct_pos = "% PCR+"
+  ) |>
+  set_caption("Top-15 species by number of bats (Others combined)") |>
+  autofit() |>
+  fontsize(size = 8, part = "body") |>
+  bold(part = "header") |>
+  theme_booktabs()
+```
+
+### 2.1.3. Сезон и способ отлова.
+
+```{r}
+#| echo: false
+by_cycle <- df_clean |>
+  group_by(`Annual cycle`) |>
+  summarise(
+    n_bats    = n(),
+    n_tested  = sum(has_pcr_urine),
+    n_pcr_pos = sum(pcr_urine_pos == 1, na.rm = TRUE),
+    pct_pos   = round(100 * n_pcr_pos / n_tested, 1),
+    .groups = "drop"
+  ) |>
+  arrange(desc(n_bats))
+
+flextable(by_cycle) |>
+  set_header_labels(
+    `Annual cycle` = "Annual cycle",
+    n_bats = "Bats (n)", n_tested = "Tested (n)",
+    n_pcr_pos = "PCR+ (n)", pct_pos = "% PCR+"
+  ) |>
+  set_caption("Distribution by annual cycle stage") |>
+  autofit() |>
+  theme_booktabs()
+```
+
+```{r}
+#| echo: false
+by_capture <- df_clean |>
+  group_by(`Captured with`) |>
+  summarise(
+    n_bats    = n(),
+    n_tested  = sum
+
+
+(has_pcr_urine),
+    n_pcr_pos = sum(pcr_urine_pos == 1, na.rm = TRUE),
+    pct_pos   = round(100 * n_pcr_pos / n_tested, 1),
+    .groups = "drop"
+  ) |>
+  arrange(desc(n_bats))
+
+flextable(by_capture) |>
+  set_header_labels(
+    `Captured with` = "Capture method",
+    n_bats = "Bats (n)", n_tested = "Tested (n)",
+    n_pcr_pos = "PCR+ (n)", pct_pos = "% PCR+"
+  ) |>
+  set_caption("Distribution by capture method") |>
+  autofit() |>
+  fontsize(size = 8, part = "body") |>
+  bold(part = "header") |>
+  theme_booktabs()
+```
+
+### 2.1.4. География и среда (единица - место отлова).
+
+```{r}
+#| echo: false
+by_geo <- df_clean |>
+  group_by(Country, Biome, Climate) |>
+  summarise(
+    n_places  = n_distinct(Place, na.rm = TRUE),
+    n_species = n_distinct(`Host species`, na.rm = TRUE),
+    n_bats    = n(),
+    n_tested  = sum(has_pcr_urine),
+    n_pcr_pos = sum(pcr_urine_pos == 1, na.rm = TRUE),
+    pct_pos   = round(100 * n_pcr_pos / n_tested, 1),
+    .groups = "drop"
+  ) |>
+  arrange(desc(n_bats))
+
+flextable(by_geo) |>
+  set_header_labels(
+    Country = "Country", Biome = "Biome", Climate = "Climate",
+    n_places = "Places (n)", n_species = "Species (n)",
+    n_bats = "Bats (n)", n_tested = "Tested (n)",
+    n_pcr_pos = "PCR+ (n)", pct_pos = "% PCR+"
+  ) |>
+  set_caption("Geography and environment: places, species, bats, and PCR+") |>
+  autofit() |>
+  fontsize(size = 7, part = "body") |>
+  bold(part = "header") |>
+  theme_booktabs()
+```
+
+### 2.1.5. Пол, возраст, репродуктивный статус (единица -мышь).
+
+```{r}
+#| echo: false
+by_sex_age <- df_clean |>
+  group_by(`Host sex`, `Host age`) |>
+  summarise(
+    n_bats    = n(),
+    n_tested  = sum(has_pcr_urine),
+    n_pcr_pos = sum(pcr_urine_pos == 1, na.rm = TRUE),
+    pct_pos   = round(100 * n_pcr_pos / n_tested, 1),
+    .groups = "drop"
+  ) |>
+  arrange(desc(n_bats))
+
+flextable(by_sex_age) |>
+  set_header_labels(
+    `Host sex` = "Sex", `Host age` = "Age",
+    n_bats = "Bats (n)", n_tested = "Tested (n)",
+    n_pcr_pos = "PCR+ (n)", pct_pos = "% PCR+"
+  ) |>
+  set_caption("Distribution by sex and age") |>
+  autofit() |>
+  theme_booktabs()
+```
+
+```{r}
+#| echo: false
+by_repro <- df_clean |>
+  filter(!is.na(Reproductive_status)) |>
+  group_by(Reproductive_status) |>
+  summarise(
+    n_bats    = n(),
+    n_tested  = sum(has_pcr_urine),
+    n_pcr_pos = sum(pcr_urine_pos == 1, na.rm = TRUE),
+    pct_pos   = round(100 * n_pcr_pos / n_tested, 1),
+    .groups = "drop"
+  ) |>
+  arrange(desc(n_bats))
+
+flextable(by_repro) |>
+  set_header_labels(
+    Reproductive_status = "Reproductive status",
+    n_bats = "Bats (n)", n_tested = "Tested (n)",
+    n_pcr_pos = "PCR+ (n)", pct_pos = "% PCR+"
+  ) |>
+  set_caption("Distribution by female reproductive status") |>
+  autofit() |>
+  theme_booktabs()
+```
+
+### 2.1.6. Экологические признаки вида (единица — вид).
+
+#### 2.1.6.1. Миграция (Migration).
+
+```{r}
+#| echo: false
+by_migration <- df_clean |>
+  filter(!is.na(Migration_whole_pop)) |>
+  group_by(Migration_whole_pop) |>
+  summarise(
+    n_species = n_distinct(`Host species`, na.rm = TRUE),
+    n_bats = n(), n_tested = sum(has_pcr_urine),
+    n_pcr_pos = sum(pcr_urine_pos == 1, na.rm = TRUE),
+    pct_pos = round(100 * n_pcr_pos / n_tested, 1),
+    .groups = "drop"
+  ) |>
+  arrange(desc(n_bats))
+
+flextable(by_migration) |>
+  set_header_labels(
+    Migration_whole_pop = "Migration",
+    n_species = "Species (n)", n_bats = "Bats (n)",
+    n_tested = "Tested (n)", n_pcr_pos = "PCR+ (n)", pct_pos = "% PCR+"
+  ) |>
+  set_caption("Migration and PCR+") |>
+  autofit() |>
+  theme_booktabs()
+```
+
+#### 2.1.6.2. Синантропия (Synanthropy).
+
+```{r}
+#| echo: false
+by_syn <- df_clean |>
+  filter(!is.na(`Synanthropy in the region`)) |>
+  group_by(`Synanthropy in the region`) |>
+  summarise(
+    n_species = n_distinct(`Host species`, na.rm = TRUE),
+    n_bats = n(), n_tested = sum(has_pcr_urine),
+    n_pcr_pos = sum(pcr_urine_pos == 1, na.rm = TRUE),
+    pct_pos = round(100 * n_pcr_pos / n_tested, 1),
+    .groups = "drop"
+  ) |>
+  arrange(desc(n_bats))
+
+flextable(by_syn) |>
+  set_header_labels(
+    `Synanthropy in the region` = "Synanthropy",
+    n_species = "Species (n)", n_bats = "Bats (n)",
+    n_tested = "Tested (n)", n_pcr_pos = "PCR+ (n)", pct_pos = "% PCR+"
+  ) |>
+  set_caption("Synanthropy and PCR+") |>
+  autofit() |>
+  theme_booktabs()
+```
+
+#### 2.1.6.3. Комплексы криптических видов (Vicarius species).
+
+```{r}
+#| echo: false
+by_vicarius <- df_clean |>
+  filter(!is.na(`Vicarius species`)) |>
+  group_by(`Vicarius species`) |>
+  summarise(
+    n_bats = n(), n_tested = sum(has_pcr_urine),
+    n_pcr_pos = sum(pcr_urine_pos == 1, na.rm = TRUE),
+    pct_pos = round(100 * n_pcr_pos / n_tested, 1),
+    .groups = "drop"
+  ) |>
+  arrange(desc(n_bats))
+
+flextable(by_vicarius) |>
+  set_header_labels(
+    `Vicarius species` = "Vicarius species",
+    n_bats = "Bats (n)", n_tested = "Tested (n)",
+    n_pcr_pos = "PCR+ (n)", pct_pos = "% PCR+"
+  ) |>
+  set_caption("PCR+ by Vicarius species complex") |>
+  autofit() |>
+  theme_booktabs()
+```
+
+### 2.1.7. Графики.
+
+```{r}
+#| echo: false
+top15 <- df_clean |>
+  count(`Host species`, name = "n_bats") |>
+  slice_max(n_bats, n = 15)
+
+p_top15 <- ggplot(top15, aes(x = reorder(`Host species`, n_bats), y = n_bats)) +
+  geom_col(fill = "steelblue") +
+  coord_flip() +
+  labs(x = "Species", y = "Number of bats",
+       title = "Top-15 species by number of bats") +
+  theme_minimal()
+
+p_top15
+```
+
+```{r}
+#| echo: false
+p_map <- df_clean |>
+  filter(!is.na(lat), !is.na(lon)) |>
+  ggplot(aes(x = lon, y = lat)) +
+  geom_point(alpha = 0.4, size = 1.5, color = "steelblue") +
+  coord_quickmap() +
+  labs(x = "Longitude", y = "Latitude",
+       title = "Sampling locations") +
+  theme_minimal()
+
+p_map
+```
+
+### 2.1.8. Описательная статистика количественных показателей.
+
+```{r}
+#| echo: false
+quant_vars <- c("Weight, g", "FA, mm", "BCI", "pH", "WBC", "Ct_organ")
+
+by_quant <- df_clean |>
+  pivot_longer(all_of(quant_vars), names_to = "Variable", values_to = "Value") |>
+  group_by(Variable) |>
+  summarise(
+    n       = sum(!is.na(Value)),
+    mean    = round(mean(Value, na.rm = TRUE), 2),
+    sd      = round(sd(Value, na.rm = TRUE), 2),
+    median  = round(median(Value, na.rm = TRUE), 2),
+    q25     = round(quantile(Value, 0.25, na.rm = TRUE), 2),
+    q75     = round(quantile(Value, 0.75, na.rm = TRUE), 2),
+    min     = round(min(Value, na.rm = TRUE), 2),
+    max     = round(max(Value, na.rm = TRUE), 2),
+    .groups = "drop"
+  )
+
+flextable(by_quant) |>
+  set_header_labels(
+    Variable = "Variable", n = "n",
+    mean = "Mean", sd = "SD", median = "Median",
+    q25 = "Q25", q75 = "Q75", min = "Min", max = "Max"
+  ) |>
+  set_caption("Descriptive statistics for quantitative variables") |>
+  autofit() |>
+  fontsize(size = 8, part = "body") |>
+  bold(part = "header") |>
+  theme_booktabs()
+```
+
+### 2.1.9. Сочетание ПЦР мочи и органов.
+
+```{r}
+#| echo: false
+both_pcr <- df_clean |>
+  filter(!is.na(pcr_urine_pos), !is.na(pcr_organ_pos)) |>
+  mutate(
+    Urine = ifelse(pcr_urine_pos == 1, "+", "0"),
+    Organ = ifelse(pcr_organ_pos == 1, "+", "0")
+  ) |>
+  count(Urine, Organ, name = "n") |>
+  pivot_wider(names_from = Organ, values_from = n, values_fill = 0)
+
+flextable(both_pcr) |>
+  set_caption("Combination of urine and organ PCR results") |>
+  autofit() |>
+  theme_booktabs()
+```
+
+
+```{r}
+#| include: false
+dir.create("output", showWarnings = FALSE)
+ggsave("output/top15_species.png", plot = p_top15, width = 8, height = 5, dpi = 300)
+ggsave("output/sampling_map.png", plot = p_map, width = 8, height = 5, dpi = 300)
+```
+
+## 2.2. Доступность данных для дальнейших сравнений.
+
+### 2.2.1. Доступность через флаги.
+
+```{r}
+#| echo: false
+avail <- tibble(
+  Variable = c(
+    "PCR urine (tested)",
+    "PCR organ (tested)",
+    "Ct_organ",
+    "BCI",
+    "Weight",
+    "FA",
+    "Blood (WBC / leukogram)",
+    "pH",
+    "Reproductive status (females)",
+    "Female + active foraging",
+    "Adult + BCI"
+  ),
+  n = c(
+    sum(df_clean$has_pcr_urine),
+    sum(df_clean$has_pcr_organ),
+    sum(df_clean$has_ct_organ),
+    sum(df_clean$has_bci),
+    sum(df_clean$has_weight),
+    sum(df_clean$has_fa),
+    sum(df_clean$has_leukogram),
+    sum(df_clean$has_ph),
+    sum(df_clean$flag_repro),
+    sum(df_clean$flag_female_active),
+    sum(df_clean$flag_adult_bci)
+  )
+) |>
+  mutate(`% of total` = round(100 * n / nrow(df_clean), 1))
+
+flextable(avail) |>
+  set_header_labels(
+    Variable = "Variable",
+    n = "Available (n)",
+    `% of total` = "% of total"
+  ) |>
+  set_caption("Data availability for future comparisons") |>
+  autofit() |>
+  theme_booktabs()
+```
+
+### 2.2.2. Пропуски по ключевым показателям и перекрытие.
+
+```{r}
+#| echo: false
+missing <- tibble(
+  Variable = c(
+    "Weight", "FA", "BCI", "pH", "WBC", "Ct_organ",
+    "PCR urine", "PCR organ"
+  ),
+  `NA (n)` = c(
+    sum(is.na(df_clean$`Weight, g`)),
+    sum(is.na(df_clean$`FA, mm`)),
+    sum(is.na(df_clean$BCI)),
+    sum(is.na(df_clean$pH)),
+    sum(is.na(df_clean$WBC)),
+    sum(is.na(df_clean$Ct_organ)),
+    sum(is.na(df_clean$`Leptospira PCR (urine)`)),
+    sum(is.na(df_clean$`Leptospira PCR (organ)`))
+  )
+) |>
+  mutate(`% NA` = round(100 * `NA (n)` / nrow(df_clean), 1))
+
+flextable(missing) |>
+  set_header_labels(
+    Variable = "Variable",
+    `NA (n)` = "Missing (n)",
+    `% NA` = "% missing"
+  ) |>
+  set_caption("Missing values for key variables") |>
+  autofit() |>
+  theme_booktabs()
+```
+
+```{r}
+#| echo: false
+overlap <- tibble(
+  Metric = c(
+    "Species in >1 climate zone",
+    "Species in >1 biome",
+    "Species in >1 place",
+    "Places with >1 season",
+    "Places with >1 species"
+  ),
+  Value = c(
+    df_clean |>
+      group_by(`Host species`) |>
+      filter(n_distinct(Climate, na.rm = TRUE) > 1) |>
+      ungroup() |>
+      distinct(`Host species`) |>
+      nrow(),
+    df_clean |>
+      group_by(`Host species`) |>
+      filter(n_distinct(Biome, na.rm = TRUE) > 1) |>
+      ungroup() |>
+      distinct(`Host species`) |>
+      nrow(),
+    df_clean |>
+      group_by(`Host species`) |>
+      filter(n_distinct(Place, na.rm = TRUE) > 1) |>
+      ungroup() |>
+      distinct(`Host species`) |>
+      nrow(),
+    df_clean |>
+      group_by(Place) |>
+      filter(n_distinct(`Annual cycle`, na.rm = TRUE) > 1) |>
+      ungroup() |>
+      distinct(Place) |>
+      nrow(),
+    df_clean |>
+      group_by(Place) |>
+      filter(n_distinct(`Host species`, na.rm = TRUE) > 1) |>
+      ungroup() |>
+      distinct(Place) |>
+      nrow()
+  )
+)
+
+flextable(overlap) |>
+  set_header_labels(
+    Metric = "Metric",
+    Value = "Count"
+  ) |>
+  set_caption("Overlap between key characteristics") |>
+  autofit() |>
+  theme_booktabs()
+```
+
+### 2.2.3. Вывод.
+
+```{r}
+#| include: false
+#print(avail)
+#print(missing)
+#print(overlap)
+```
+
+
+По результатам оценки доступности данных:
+
+- **Основной исход (ПЦР мочи)** доступен для **2526 из 2550 особей (99.1%)** - данных достаточно для анализа.
+- **Морфометрия:** WEIGHT — 1830 (71.8%), FA — 2012 (78.9%), BCI — 1758 (68.9%); пропуски 21–31%.
+- **Дополнительные исходы** ограничены: ПЦР органов — 84 (3.3%), Ct_organ — 25 (1.0%), кровь (WBC/лейкограмма) — 211 (8.3%), pH — 94 (3.7%).
+- **Репродуктивный статус** - только для самок: 298 (11.7%); взрослые с BCI — 1271 (49.8%); самки в активный период — 884 (34.7%).
+
+**Пересечение характеристик (cross-category overlap).**
+
+- **23 вида** встречаются более чем в одной климатической зоне;
+- **26 видов** — более чем в одном биоме;
+- **32 вида** — более чем в одном месте отлова;
+- только **4 места** — с отловами более чем в одном сезоне;
+- **113 мест** — с отловами более чем одного вида.
+
+Это показывает, для каких сравнений внутри вида или места данных достаточно: внутривидовые сравнения по географии (климат, биом, место) возможны для 23–32 видов; межвидовые сравнения в одном месте — для 113 мест. Сезонные сравнения внутри места ограничены (только 4 места).
+
+**Что решаемо по имеющимся данным:**
+- Задача 3 (доля PCR+ с 95% ДИ).
+- Задачи 4.1–4.5 (вид, пол, возраст, репродуктивный статус, BCI) — да, с учётом размера подгрупп.
+- Задача 5 (сезонность) — с оговорками (мало мест с несколькими сезонами).
+- Задачи 6.1–6.3 (география и экология видов).
+
+**Что требует допущений или дополнительного сбора данных:**
+- Задача 7 (кровь) — N = 211, мало для многих сравнений.
+- Задача 8 (pH) — N = 94.
+- Задача 9 (ПЦР органов / Ct) — N = 84 / 25.
+- Задача 10 (повторные поимки) — нет индивидуального ID, только дубли `№ index + № field`.
+
+
